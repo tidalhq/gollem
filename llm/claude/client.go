@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/bedrock"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/m-mizutani/ctxlog"
 	"github.com/m-mizutani/goerr/v2"
@@ -191,6 +192,57 @@ func New(ctx context.Context, apiKey string, options ...Option) (*Client, error)
 	return client, nil
 }
 
+// NewWithBedrock creates a new client for Claude models via Amazon Bedrock.
+// inferenceProfileID must be a valid Bedrock model ID or inference profile ID.
+func NewWithBedrock(ctx context.Context, inferenceProfileID string, options ...Option) (*Client, error) {
+	profileID := strings.TrimSpace(inferenceProfileID)
+	if profileID == "" {
+		return nil, errors.New("inference profile ID is required")
+	}
+
+	client := &Client{
+		defaultModel: profileID,
+		baseURL:      "", // Default empty, will be set by options
+		params: generationParameters{
+			Temperature: -1.0, // -1 indicates not set (0.0 is valid)
+			TopP:        -1.0, // -1 indicates not set (0.0 is valid)
+			MaxTokens:   8192,
+		},
+		timeout: 30 * time.Second, // Default timeout
+	}
+
+	for _, option := range options {
+		option(client)
+	}
+
+	client.defaultModel = strings.TrimSpace(client.defaultModel)
+	if client.defaultModel == "" {
+		return nil, errors.New("inference profile ID is required")
+	}
+
+	clientOptions := []option.RequestOption{
+		bedrock.WithLoadDefaultConfig(ctx),
+	}
+
+	// Add BaseURL if specified
+	if client.baseURL != "" {
+		clientOptions = append(clientOptions, option.WithBaseURL(client.baseURL))
+	}
+
+	// Add timeout if specified
+	if client.timeout > 0 {
+		httpClient := &http.Client{
+			Timeout: client.timeout,
+		}
+		clientOptions = append(clientOptions, option.WithHTTPClient(httpClient))
+	}
+
+	newClient := anthropic.NewClient(clientOptions...)
+	client.client = &newClient
+
+	return client, nil
+}
+
 // Session is a session for the Claude chat.
 // It maintains the conversation state and handles message generation.
 type Session struct {
@@ -243,6 +295,11 @@ func (c *Client) NewSession(ctx context.Context, options ...gollem.SessionOption
 	}
 
 	return session, nil
+}
+
+// Name returns the name of this LLM provider.
+func (c *Client) Name() string {
+	return "claude"
 }
 
 func (s *Session) History() (*gollem.History, error) {
@@ -313,6 +370,15 @@ func convertGollemInputsToClaude(ctx context.Context, input ...gollem.Input) ([]
 				Data:      v.Base64(),
 			})
 			userContentBlocks = append(userContentBlocks, imageBlock)
+
+		case gollem.File:
+			// Create document block for Claude (supports PDFs and other document types)
+			docBlock := anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{
+				Type:      "base64",
+				MediaType: "application/pdf",
+				Data:      v.Base64(),
+			})
+			userContentBlocks = append(userContentBlocks, docBlock)
 
 		case gollem.FunctionResponse:
 			// If we have accumulated user content, create a message for it
@@ -769,6 +835,7 @@ func (s *Session) GenerateContent(ctx context.Context, input ...gollem.Input) (*
 		Inputs:       input,
 		History:      historyCopy,
 		SystemPrompt: s.cfg.SystemPrompt(),
+		Metadata:     s.cfg.Metadata(),
 	}
 
 	// Create the base handler that performs the actual API call
@@ -950,6 +1017,7 @@ func (s *Session) GenerateStream(ctx context.Context, input ...gollem.Input) (<-
 		Inputs:       input,
 		History:      historyCopy,
 		SystemPrompt: s.cfg.SystemPrompt(),
+		Metadata:     s.cfg.Metadata(),
 	}
 
 	// Create the base handler that performs the actual API call

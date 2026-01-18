@@ -22,6 +22,18 @@ import (
 client, err := gemini.New(ctx, "your-project-id", "us-central1")
 ```
 
+### Gemini API (API Key)
+
+```go
+import (
+    "context"
+    "os"
+    "github.com/m-mizutani/gollem/llm/gemini"
+)
+
+client, err := gemini.NewWithAPIKey(ctx, os.Getenv("GEMINI_API_KEY"))
+```
+
 ### Authentication
 
 Gemini uses Google Cloud credentials. Set up authentication using one of:

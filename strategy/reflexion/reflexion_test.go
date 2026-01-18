@@ -14,6 +14,10 @@ type mockLLMClient struct {
 	sessionFunc func(ctx context.Context, options ...gollem.SessionOption) (gollem.Session, error)
 }
 
+func (m *mockLLMClient) Name() string {
+	return "mock"
+}
+
 func (m *mockLLMClient) NewSession(ctx context.Context, options ...gollem.SessionOption) (gollem.Session, error) {
 	if m.sessionFunc != nil {
 		return m.sessionFunc(ctx, options...)

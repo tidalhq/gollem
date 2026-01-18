@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"cloud.google.com/go/auth/credentials"
 	"github.com/m-mizutani/ctxlog"
 	"github.com/m-mizutani/goerr/v2"
 	"github.com/m-mizutani/gollem"
@@ -50,6 +51,9 @@ type Client struct {
 	// They can be set using WithGoogleCloudOptions.
 	gcpOptions []option.ClientOption
 
+	// serviceAccountJSON overrides ADC for Vertex AI.
+	serviceAccountJSON []byte
+
 	// generationConfig contains the default generation parameters
 	generationConfig *genai.GenerateContentConfig
 
@@ -84,6 +88,18 @@ func WithEmbeddingModel(model string) Option {
 func WithGoogleCloudOptions(opts ...option.ClientOption) Option {
 	return func(c *Client) {
 		c.gcpOptions = append(c.gcpOptions, opts...)
+	}
+}
+
+// WithServiceAccountJSON sets an explicit service account JSON for Vertex AI auth.
+// This bypasses Application Default Credentials when provided.
+func WithServiceAccountJSON(serviceAccountJSON []byte) Option {
+	return func(c *Client) {
+		if len(serviceAccountJSON) == 0 {
+			c.serviceAccountJSON = nil
+			return
+		}
+		c.serviceAccountJSON = append([]byte(nil), serviceAccountJSON...)
 	}
 }
 
@@ -211,6 +227,17 @@ func New(ctx context.Context, projectID, location string, options ...Option) (*C
 		Backend:  genai.BackendVertexAI,
 	}
 
+	if len(client.serviceAccountJSON) > 0 {
+		creds, err := credentials.DetectDefault(&credentials.DetectOptions{
+			Scopes:          []string{"https://www.googleapis.com/auth/cloud-platform"},
+			CredentialsJSON: client.serviceAccountJSON,
+		})
+		if err != nil {
+			return nil, goerr.Wrap(err, "failed to create credentials from service account json")
+		}
+		config.Credentials = creds
+	}
+
 	newClient, err := genai.NewClient(ctx, config)
 	if err != nil {
 		return nil, err
@@ -218,6 +245,44 @@ func New(ctx context.Context, projectID, location string, options ...Option) (*C
 
 	client.client = newClient
 	return client, nil
+}
+
+func NewWithAPIKey(ctx context.Context, apiKey string, options ...Option) (*Client, error) {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return nil, goerr.New("apiKey is required")
+	}
+
+	var budget int32 = 0
+
+	client := &Client{
+		defaultModel:   DefaultModel,
+		embeddingModel: DefaultEmbeddingModel,
+		contentType:    gollem.ContentTypeText,
+		generationConfig: &genai.GenerateContentConfig{
+			ThinkingConfig: &genai.ThinkingConfig{
+				ThinkingBudget: &budget,
+			},
+		},
+	}
+
+	for _, option := range options {
+		option(client)
+	}
+
+	config := &genai.ClientConfig{
+		APIKey:  apiKey,
+		Backend: genai.BackendGeminiAPI,
+	}
+
+	newClient, err := genai.NewClient(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+
+	client.client = newClient
+	return client, nil
+
 }
 
 // NewSession creates a new session for the Gemini API.
@@ -352,6 +417,13 @@ func (s *Session) convertInputs(input ...gollem.Input) ([]*genai.Part, error) {
 					Data:     v.Data(),
 				},
 			})
+		case gollem.File:
+			parts = append(parts, &genai.Part{
+				InlineData: &genai.Blob{
+					MIMEType: v.MimeType(),
+					Data:     v.Data(),
+				},
+			})
 		case gollem.FunctionResponse:
 			if v.Error != nil {
 				parts = append(parts, &genai.Part{
@@ -441,6 +513,7 @@ func (s *Session) GenerateContent(ctx context.Context, input ...gollem.Input) (*
 		Inputs:       input,
 		History:      historyCopy,
 		SystemPrompt: s.cfg.SystemPrompt(),
+		Metadata:     s.cfg.Metadata(),
 	}
 
 	// Create the base handler that performs the actual API call
@@ -641,6 +714,7 @@ func (s *Session) GenerateStream(ctx context.Context, input ...gollem.Input) (<-
 		Inputs:       input,
 		History:      historyCopy,
 		SystemPrompt: s.cfg.SystemPrompt(),
+		Metadata:     s.cfg.Metadata(),
 	}
 
 	// Create the base handler that performs the actual API call
@@ -881,6 +955,11 @@ func (c *Client) GenerateEmbedding(ctx context.Context, dimension int, input []s
 	}
 
 	return embeddings, nil
+}
+
+// Name returns the name of this LLM provider.
+func (c *Client) Name() string {
+	return "gemini"
 }
 
 // Helper function to convert new SDK history to gollem.History

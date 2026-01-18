@@ -5,8 +5,9 @@ package mock
 
 import (
 	"context"
-	"github.com/m-mizutani/gollem"
 	"sync"
+
+	"github.com/m-mizutani/gollem"
 )
 
 // LLMClientMock is a mock implementation of gollem.LLMClient.
@@ -139,6 +140,10 @@ func (mock *LLMClientMock) NewSessionCalls() []struct {
 	calls = mock.calls.NewSession
 	mock.lockNewSession.RUnlock()
 	return calls
+}
+
+func (mock *LLMClientMock) Name() string {
+	return "mock"
 }
 
 // SessionMock is a mock implementation of gollem.Session.

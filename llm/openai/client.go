@@ -277,6 +277,11 @@ func (c *Client) NewSession(ctx context.Context, options ...gollem.SessionOption
 	return session, nil
 }
 
+// Name returns the name of this LLM provider.
+func (c *Client) Name() string {
+	return "openai"
+}
+
 func (s *Session) History() (*gollem.History, error) {
 	return NewHistory(s.historyMessages)
 }
@@ -344,6 +349,15 @@ func (s *Session) convertInputsToMessages(input ...gollem.Input) ([]openai.ChatC
 				ImageURL: &openai.ChatMessageImageURL{
 					URL: imageURL,
 				},
+			})
+
+		case gollem.File:
+			// OpenAI doesn't support inline file uploads the same way as Gemini/Claude.
+			// For now, include file as a text reference with base64 data.
+			// This may need to be updated when OpenAI adds native file support.
+			userContentParts = append(userContentParts, openai.ChatMessagePart{
+				Type: openai.ChatMessagePartTypeText,
+				Text: fmt.Sprintf("[File: %s, type: %s, size: %d bytes - base64 content not included]", v.Name(), v.MimeType(), len(v.Data())),
 			})
 
 		case gollem.FunctionResponse:
@@ -504,6 +518,7 @@ func (s *Session) GenerateContent(ctx context.Context, input ...gollem.Input) (*
 		Inputs:       input,
 		History:      historyCopy,
 		SystemPrompt: s.cfg.SystemPrompt(),
+		Metadata:     s.cfg.Metadata(),
 	}
 
 	// Create the base handler that performs the actual API call
@@ -672,6 +687,7 @@ func (s *Session) GenerateStream(ctx context.Context, input ...gollem.Input) (<-
 		Inputs:       input,
 		History:      historyCopy,
 		SystemPrompt: s.cfg.SystemPrompt(),
+		Metadata:     s.cfg.Metadata(),
 	}
 
 	// Create the base handler that performs the actual API call

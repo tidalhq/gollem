@@ -15,6 +15,7 @@ import (
 type LLMClient interface {
 	NewSession(ctx context.Context, options ...SessionOption) (Session, error)
 	GenerateEmbedding(ctx context.Context, dimension int, input []string) ([][]float64, error)
+	Name() string
 }
 
 type FunctionCall struct {
@@ -278,4 +279,67 @@ func NewImageFromReader(r io.Reader, opts ...ImageOption) (Image, error) {
 		return Image{}, goerr.Wrap(err, "failed to read image data")
 	}
 	return NewImage(data, opts...)
+}
+
+// File represents a file input for LLM (supports PDFs and other file types)
+type File struct {
+	data     []byte
+	mimeType string
+	name     string
+}
+
+// isInput implements Input interface
+func (f File) isInput() restrictedValue {
+	return restrictedValue{}
+}
+
+// LogValue implements slog.LogValuer for structured logging
+func (f File) LogValue() slog.Value {
+	return slog.StringValue(f.String())
+}
+
+// String returns a human-readable description of the file
+func (f File) String() string {
+	if f.name != "" {
+		return fmt.Sprintf("file %s (%d bytes, %s)", f.name, len(f.data), f.mimeType)
+	}
+	return fmt.Sprintf("file (%d bytes, %s)", len(f.data), f.mimeType)
+}
+
+// Data returns the file data as bytes
+func (f File) Data() []byte {
+	return f.data
+}
+
+// MimeType returns the MIME type of the file
+func (f File) MimeType() string {
+	return f.mimeType
+}
+
+// Name returns the name of the file
+func (f File) Name() string {
+	return f.name
+}
+
+// Base64 returns the base64 encoded string of the file data
+func (f File) Base64() string {
+	return base64.StdEncoding.EncodeToString(f.data)
+}
+
+// NewFile creates a new File with the given MIME type and data
+func NewFile(mimeType string, data []byte, name string) File {
+	return File{
+		data:     data,
+		mimeType: mimeType,
+		name:     name,
+	}
+}
+
+// NewFileFromReader creates a new File from io.Reader
+func NewFileFromReader(mimeType string, r io.Reader, name string) (File, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return File{}, goerr.Wrap(err, "failed to read file data")
+	}
+	return NewFile(mimeType, data, name), nil
 }
